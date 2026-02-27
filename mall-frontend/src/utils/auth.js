@@ -19,6 +19,10 @@ export function setToken(token, remember = false) {
   }
 }
 
+export const isLogin = () => {
+  return !!getToken();
+};
+
 // 获取refresh token
 export function getRefreshToken() {
   return localStorage.getItem(REFRESH_TOKEN_KEY) || Cookies.get(REFRESH_TOKEN_KEY);

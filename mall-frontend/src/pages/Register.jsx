@@ -1,3 +1,4 @@
+import React, { useState } from 'react'; // 补全 React 和 useState 导入！
 import { Card, Form, Input, Button, message, Row, Col } from 'antd';
 import { UserOutlined, MobileOutlined, LockOutlined, MailOutlined } from '@ant-design/icons';
 import { Link, useNavigate } from 'react-router-dom';
