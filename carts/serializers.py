@@ -1,70 +1,44 @@
 from rest_framework import serializers
 from .models import CartItem
-from products.serializers import ProductListSerializer
+from products.models import Product
+from products.serializers import ProductSerializer  # 复用商品序列化器
 
-
+# 购物车项序列化器（匹配 CartItem 模型）
 class CartItemSerializer(serializers.ModelSerializer):
-    """购物车项序列化器"""
-    product = ProductListSerializer(read_only=True)
+    """购物车项基础序列化器"""
+    # 嵌套显示商品详情（无需前端传完整商品信息）
+    product = ProductSerializer(read_only=True)
+    # 仅用于创建/更新时传商品ID
     product_id = serializers.IntegerField(write_only=True)
-    total_price = serializers.DecimalField(
-        max_digits=10,
-        decimal_places=2,
-        read_only=True
-    )
+    # 自动计算小计金额（基于 quantity * product__price）
+    total_price = serializers.SerializerMethodField()
 
     class Meta:
         model = CartItem
-        fields = (
-            'id', 'product', 'product_id', 'quantity',
-            'selected', 'created_at', 'updated_at', 'total_price'
-        )
-        read_only_fields = ('user', 'created_at', 'updated_at', 'total_price')
+        fields = ['id', 'user', 'product', 'product_id', 'quantity',
+                  'selected', 'total_price', 'created_at', 'updated_at']
+        read_only_fields = ['id', 'user', 'total_price', 'created_at', 'updated_at']
 
-    def create(self, validated_data):
-        user = self.context['request'].user
-        product_id = validated_data.pop('product_id')
+    def get_total_price(self, obj):
+        """计算单个购物车项的小计金额"""
+        return obj.quantity * obj.product.price
 
-        # 检查商品是否存在且上架
-        from products.models import Product
-        try:
-            product = Product.objects.get(id=product_id, is_on_sale=True)
-        except Product.DoesNotExist:
-            raise serializers.ValidationError({"product_id": "商品不存在或已下架"})
+    def validate_product_id(self, value):
+        """验证商品ID是否存在"""
+        if not Product.objects.filter(id=value).exists():
+            raise serializers.ValidationError("该商品不存在")
+        return value
 
-        # 检查库存
-        if validated_data.get('quantity', 1) > product.stock:
-            raise serializers.ValidationError({"quantity": "库存不足"})
+    def validate_quantity(self, value):
+        """验证数量为正整数"""
+        if value <= 0:
+            raise serializers.ValidationError("数量必须是正整数")
+        return value
 
-        # 检查是否已存在购物车项
-        cart_item, created = CartItem.objects.get_or_create(
-            user=user,
-            product=product,
-            defaults=validated_data
-        )
-
-        # 如果已存在，更新数量
-        if not created:
-            cart_item.quantity += validated_data.get('quantity', 1)
-            # 再次检查库存
-            if cart_item.quantity > product.stock:
-                raise serializers.ValidationError({"quantity": "库存不足"})
-            cart_item.save()
-
-        return cart_item
-
-    def update(self, instance, validated_data):
-        # 检查库存
-        if 'quantity' in validated_data:
-            if validated_data['quantity'] > instance.product.stock:
-                raise serializers.ValidationError({"quantity": "库存不足"})
-
-        return super().update(instance, validated_data)
-
-
+# 购物车汇总序列化器（你代码中引用的 CartSummarySerializer）
 class CartSummarySerializer(serializers.Serializer):
-    """购物车汇总序列化器"""
-    total_items = serializers.IntegerField()
-    total_price = serializers.DecimalField(max_digits=10, decimal_places=2)
-    selected_items = serializers.IntegerField()
-    selected_price = serializers.DecimalField(max_digits=10, decimal_places=2)
+    """购物车汇总信息序列化器"""
+    total_items = serializers.IntegerField(label="商品总数量")
+    total_price = serializers.DecimalField(max_digits=10, decimal_places=2, label="商品总金额")
+    selected_items = serializers.IntegerField(label="选中商品数量")
+    selected_price = serializers.DecimalField(max_digits=10, decimal_places=2, label="选中商品金额")

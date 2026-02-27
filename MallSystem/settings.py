@@ -61,6 +61,11 @@ MIDDLEWARE = [
 
 ROOT_URLCONF = 'MallSystem.urls'
 
+CORS_ALLOWED_ORIGINS = [
+    "http://localhost:3000",  # React 前端地址
+]
+CORS_ALLOW_CREDENTIALS = True  # 允许携带 Cookie
+
 TEMPLATES = [
     {
         'BACKEND': 'django.template.backends.django.DjangoTemplates',

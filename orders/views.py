@@ -1,187 +1,198 @@
 from rest_framework import viewsets, status, permissions
 from rest_framework.response import Response
 from rest_framework.decorators import action
-from django_filters.rest_framework import DjangoFilterBackend
 from django.utils import timezone
+
+from . import models
 from .models import Order, OrderItem
-from .serializers import (
-    OrderListSerializer, OrderDetailSerializer,
-    OrderCreateSerializer, OrderItemSerializer
-)
+from .serializers import OrderSerializer, OrderStatusSerializer, OrderItemSerializer
+from carts.models import CartItem
+from products.models import Product
 
 
 class OrderViewSet(viewsets.ModelViewSet):
     """订单视图集"""
     queryset = Order.objects.all()
-    filter_backends = [DjangoFilterBackend]
-    filterset_fields = ['status']
-
-    def get_serializer_class(self):
-        """根据不同动作返回不同序列化器"""
-        if self.action == 'create':
-            return OrderCreateSerializer
-        elif self.action == 'list':
-            return OrderListSerializer
-        return OrderDetailSerializer
-
-    def get_permissions(self):
-        """权限控制"""
-        if self.action in ['delivery', 'admin_list']:
-            return [permissions.IsAdminUser()]
-        return [permissions.IsAuthenticated()]
+    serializer_class = OrderSerializer
+    permission_classes = [permissions.IsAuthenticated]
 
     def get_queryset(self):
-        """数据权限控制"""
-        user = self.request.user
-        if user.is_staff:
-            # 管理员可以查看所有订单
-            return self.queryset
-        # 普通用户只能查看自己的订单
-        return self.queryset.filter(user=user)
+        """只返回当前用户的订单"""
+        queryset = Order.objects.filter(user=self.request.user)
+        # 支持按状态筛选
+        status = self.request.query_params.get('status')
+        if status:
+            queryset = queryset.filter(status=status)
+        return queryset
 
-    @action(methods=['get'], detail=False)
-    def admin_list(self, request):
-        """管理员订单列表"""
-        queryset = self.get_queryset()
-        page = self.paginate_queryset(queryset)
-        if page is not None:
-            serializer = OrderListSerializer(page, many=True)
-            return self.get_paginated_response(serializer.data)
+    def create(self, request, *args, **kwargs):
+        """创建订单（从购物车选中项生成）"""
+        # 1. 验证购物车选中项
+        cart_items = CartItem.objects.filter(user=request.user, selected=True)
+        if not cart_items:
+            return Response(
+                {"message": "请选择要结算的商品"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
 
-        serializer = OrderListSerializer(queryset, many=True)
-        return Response(serializer.data)
+        # 2. 验证收货地址
+        address_id = request.data.get('address')
+        if not address_id:
+            return Response(
+                {"message": "请选择收货地址"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # 3. 检查库存并计算总金额
+        total_amount = 0
+        for item in cart_items:
+            if item.quantity > item.product.stock:
+                return Response(
+                    {"message": f"商品【{item.product.name}】库存不足"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            total_amount += item.quantity * item.product.price
+
+        # 4. 创建订单
+        order = Order.objects.create(
+            user=request.user,
+            address_id=address_id,
+            total_amount=total_amount,
+            status='pending_payment',
+            remark=request.data.get('remark', '')
+        )
+
+        # 5. 创建订单项并扣减库存
+        for item in cart_items:
+            OrderItem.objects.create(
+                order=order,
+                product=item.product,
+                product_name=item.product.name,
+                product_image=item.product.cover_image,
+                product_price=item.product.price,
+                quantity=item.quantity,
+                amount=item.quantity * item.product.price
+            )
+            # 扣减库存
+            product = item.product
+            product.stock -= item.quantity
+            product.sales += item.quantity
+            product.save()
+
+        # 6. 清空选中的购物车项
+        cart_items.delete()
+
+        return Response(
+            self.get_serializer(order).data,
+            status=status.HTTP_201_CREATED
+        )
 
     @action(methods=['post'], detail=True)
     def pay(self, request, pk=None):
-        """模拟支付订单"""
+        """订单支付（更新支付状态）"""
         order = self.get_object()
-
-        # 检查订单状态
         if order.status != 'pending_payment':
             return Response(
-                {"message": "只有待支付的订单可以支付"},
+                {"message": "仅待支付订单可支付"},
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        # 更新订单状态
-        order.status = 'pending_delivery'
+        order.status = 'paid'
         order.payment_time = timezone.now()
         order.save()
-
-        return Response({
-            "message": "支付成功",
-            "status": order.status,
-            "payment_time": order.payment_time
-        })
+        return Response({"message": "支付成功", "status": order.status})
 
     @action(methods=['post'], detail=True)
-    def cancel(self, request, pk=None):
-        """取消订单"""
-        order = self.get_object()
-
-        # 检查订单状态
-        if order.status not in ['pending_payment', 'pending_delivery']:
+    def deliver(self, request, pk=None):
+        """订单发货（仅管理员可操作）"""
+        if not request.user.is_staff:
             return Response(
-                {"message": "只有待支付和待发货的订单可以取消"},
+                {"message": "仅管理员可操作"},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        order = self.get_object()
+        if order.status != 'paid':
+            return Response(
+                {"message": "仅已支付订单可发货"},
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        # 更新订单状态
-        order.status = 'cancelled'
-        order.cancel_time = timezone.now()
-        order.save()
-
-        # 恢复库存
-        for item in order.items.all():
-            if item.product:
-                item.product.stock += item.quantity
-                item.product.sales -= item.quantity
-                item.product.save()
-
-        return Response({
-            "message": "订单已取消",
-            "status": order.status,
-            "cancel_time": order.cancel_time
-        })
-
-    @action(methods=['post'], detail=True)
-    def delivery(self, request, pk=None):
-        """商家发货"""
-        order = self.get_object()
-
-        # 检查订单状态
-        if order.status != 'pending_delivery':
-            return Response(
-                {"message": "只有待发货的订单可以发货"},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        # 更新订单状态
-        order.status = 'pending_receipt'
+        order.status = 'shipped'
         order.delivery_time = timezone.now()
         order.save()
-
-        return Response({
-            "message": "订单已发货",
-            "status": order.status,
-            "delivery_time": order.delivery_time
-        })
+        return Response({"message": "发货成功", "status": order.status})
 
     @action(methods=['post'], detail=True)
     def receive(self, request, pk=None):
         """确认收货"""
         order = self.get_object()
-
-        # 检查订单状态
-        if order.status != 'pending_receipt':
+        if order.status != 'shipped':
             return Response(
-                {"message": "只有待收货的订单可以确认收货"},
+                {"message": "仅已发货订单可确认收货"},
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        # 更新订单状态
         order.status = 'completed'
         order.receipt_time = timezone.now()
         order.save()
+        return Response({"message": "确认收货成功", "status": order.status})
 
-        return Response({
-            "message": "已确认收货，订单完成",
-            "status": order.status,
-            "receipt_time": order.receipt_time
-        })
+    @action(methods=['post'], detail=True)
+    def cancel(self, request, pk=None):
+        """取消订单"""
+        order = self.get_object()
+        if order.status not in ['pending_payment']:
+            return Response(
+                {"message": "仅待支付订单可取消"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        order.status = 'cancelled'
+        order.cancel_time = timezone.now()
+        order.save()
+        # 恢复库存
+        for item in order.items.all():
+            product = item.product
+            product.stock += item.quantity
+            product.sales -= item.quantity
+            product.save()
+
+        return Response({"message": "订单已取消", "status": order.status})
 
     @action(methods=['get'], detail=False)
-    def statistics(self, request):
-        """订单统计（管理员）"""
+    def stats(self, request):
+        """订单统计（仅管理员可操作）"""
         if not request.user.is_staff:
             return Response(
-                {"message": "无权限访问"},
+                {"message": "仅管理员可查看统计"},
                 status=status.HTTP_403_FORBIDDEN
             )
 
-        # 按状态统计订单数量
-        from django.db.models import Count
-        stats = Order.objects.values('status').annotate(count=Count('id'))
+        total_orders = Order.objects.count()
+        total_amount = Order.objects.aggregate(
+            sum=models.Sum('total_amount')
+        )['sum'] or 0
 
-        # 转换为更易读的格式
-        result = {}
-        for stat in stats:
-            status_code = stat['status']
-            status_text = dict(Order.ORDER_STATUS_CHOICES).get(status_code, status_code)
-            result[status_text] = stat['count']
+        stats = {
+            'total_orders': total_orders,
+            'total_amount': total_amount,
+            'pending_payment': Order.objects.filter(status='pending_payment').count(),
+            'paid': Order.objects.filter(status='paid').count(),
+            'shipped': Order.objects.filter(status='shipped').count(),
+            'completed': Order.objects.filter(status='completed').count(),
+            'cancelled': Order.objects.filter(status='cancelled').count()
+        }
+        return Response(stats)
 
-        return Response(result)
 
-
+# 订单项视图集（只读）
 class OrderItemViewSet(viewsets.ReadOnlyModelViewSet):
-    """订单项视图集"""
+    """订单项视图集（仅支持只读）"""
     queryset = OrderItem.objects.all()
     serializer_class = OrderItemSerializer
     permission_classes = [permissions.IsAuthenticated]
 
     def get_queryset(self):
-        """数据权限控制"""
-        user = self.request.user
-        if user.is_staff:
-            return self.queryset
-        return self.queryset.filter(order__user=user)
+        """只返回当前用户的订单项"""
+        return OrderItem.objects.filter(order__user=self.request.user)

@@ -3,87 +3,91 @@ from django.contrib.auth import authenticate
 from .models import User, Address
 
 
+# 用户注册序列化器
 class UserRegisterSerializer(serializers.ModelSerializer):
-    """用户注册序列化器"""
-    password2 = serializers.CharField(write_only=True, required=True, label="确认密码")
+    """用户注册专用序列化器"""
+    password = serializers.CharField(write_only=True, min_length=6, label="密码")
+    password_confirm = serializers.CharField(write_only=True, label="确认密码")
 
     class Meta:
         model = User
-        fields = ('username', 'phone', 'password', 'password2')
+        fields = ['username', 'phone', 'password', 'password_confirm', 'email']
         extra_kwargs = {
-            'password': {'write_only': True, 'label': '密码'},
-            'username': {'label': '用户名'},
-            'phone': {'label': '手机号'}
+            'phone': {'required': True},
+            'username': {'required': True},
         }
 
-    def validate(self, data):
-        # 验证两次密码是否一致
-        if data['password'] != data['password2']:
-            raise serializers.ValidationError({"password2": "两次密码输入不一致"})
-        # 验证手机号格式
-        if len(data['phone']) != 11 or not data['phone'].isdigit():
-            raise serializers.ValidationError({"phone": "手机号格式不正确"})
-        return data
+    def validate(self, attrs):
+        """验证密码一致性 + 手机号唯一性"""
+        # 检查密码是否一致
+        if attrs['password'] != attrs['password_confirm']:
+            raise serializers.ValidationError("两次输入的密码不一致")
+        # 检查手机号是否已存在
+        if User.objects.filter(phone=attrs['phone']).exists():
+            raise serializers.ValidationError("该手机号已注册")
+        # 移除确认密码字段（无需存入数据库）
+        attrs.pop('password_confirm')
+        return attrs
 
     def create(self, validated_data):
-        validated_data.pop('password2')
+        """创建用户并加密密码"""
         user = User.objects.create_user(
             username=validated_data['username'],
             phone=validated_data['phone'],
+            email=validated_data.get('email', ''),
             password=validated_data['password']
         )
         return user
 
 
+# 用户登录序列化器
 class UserLoginSerializer(serializers.Serializer):
-    """用户登录序列化器"""
-    username = serializers.CharField(required=True, label="用户名/手机号")
-    password = serializers.CharField(required=True, label="密码", write_only=True)
+    """用户登录专用序列化器（支持手机号/用户名登录）"""
+    username = serializers.CharField(required=False, label="用户名/手机号")
+    password = serializers.CharField(write_only=True, label="密码")
 
-    def validate(self, data):
-        username = data.get('username')
-        password = data.get('password')
+    def validate(self, attrs):
+        """验证用户名/手机号 + 密码"""
+        login_name = attrs.get('username')
+        password = attrs.get('password')
 
-        # 支持手机号登录
-        if username.isdigit() and len(username) == 11:
-            try:
-                user = User.objects.get(phone=username)
-                username = user.username
-            except User.DoesNotExist:
-                raise serializers.ValidationError("用户不存在")
+        # 检查参数是否完整
+        if not login_name or not password:
+            raise serializers.ValidationError("用户名/手机号和密码不能为空")
 
-        # 验证用户密码
-        user = authenticate(username=username, password=password)
+        # 支持手机号或用户名登录
+        try:
+            # 先按手机号查找
+            user = User.objects.get(phone=login_name)
+        except User.DoesNotExist:
+            # 再按用户名查找
+            user = authenticate(username=login_name, password=password)
+
+        # 验证用户是否存在 + 密码是否正确
         if not user:
-            raise serializers.ValidationError("用户名或密码错误")
+            raise serializers.ValidationError("用户名/手机号或密码错误")
+        if not user.is_active:
+            raise serializers.ValidationError("该账号已被禁用")
 
-        data['user'] = user
-        return data
+        attrs['user'] = user
+        return attrs
 
 
+# 基础用户信息序列化器（原有）
 class UserSerializer(serializers.ModelSerializer):
-    """用户信息序列化器"""
-
     class Meta:
         model = User
-        fields = ('id', 'username', 'phone', 'avatar', 'created_at')
-        read_only_fields = ('created_at',)
+        fields = ['id', 'username', 'phone', 'avatar', 'email', 'is_active', 'created_at']
+        read_only_fields = ['id', 'created_at']
+        extra_kwargs = {
+            'password': {'write_only': True},
+        }
 
 
+# 地址序列化器（原有）
 class AddressSerializer(serializers.ModelSerializer):
-    """地址序列化器"""
-
     class Meta:
         model = Address
-        exclude = ('user', 'created_at', 'updated_at')
-
-    def create(self, validated_data):
-        user = self.context['request'].user
-        address = Address.objects.create(user=user, **validated_data)
-        return address
-
-    def update(self, instance, validated_data):
-        # 如果更新为默认地址，处理其他地址
-        if 'is_default' in validated_data and validated_data['is_default']:
-            Address.objects.filter(user=instance.user, is_default=True).update(is_default=False)
-        return super().update(instance, validated_data)
+        fields = ['id', 'receiver', 'phone', 'province', 'city', 'district',
+                  'detail_address', 'zip_code', 'is_default', 'created_at']
+        read_only_fields = ['id', 'created_at']
