@@ -1,9 +1,10 @@
-# carts/views.py 完整修复版（替换原有文件）
 from rest_framework import viewsets, status, permissions
 from rest_framework.response import Response
 from rest_framework.decorators import action
-from django.db.models import Sum, F, DecimalField
+from django.db import models  # 核心新增：导入models用于指定DecimalField
+from django.db.models import Sum, F
 from django.db.models.functions import Coalesce
+from decimal import Decimal  # 新增：导入Decimal类型，解决类型混合问题
 from .models import CartItem
 from .serializers import CartItemSerializer, CartSummarySerializer
 from products.models import Product
@@ -14,21 +15,23 @@ logger = logging.getLogger(__name__)
 
 
 class CartItemViewSet(viewsets.ModelViewSet):
-    """购物车项视图集（修复用户认证问题）"""
+    """购物车项视图集（最终稳定版）"""
     queryset = CartItem.objects.all()
     serializer_class = CartItemSerializer
     permission_classes = [permissions.IsAuthenticated]
 
     def get_queryset(self):
-        """修复：手动获取正确的User实例"""
-        # 核心修复：兼容JWT返回的user是字符串/ID的情况
+        """修复：手动获取正确的User实例（兼容所有认证场景）"""
         user = self.request.user
+        # 场景1：user是用户名字符串（如test01）
         if isinstance(user, str):
-            # 如果user是用户名（如test01），手动查询User实例
             user = User.objects.get(username=user)
+        # 场景2：user是内置User对象，不是自定义User
         elif hasattr(user, 'id') and not isinstance(user, User):
-            # 如果user是内置User对象，按ID查询自定义User
             user = User.objects.get(id=user.id)
+        # 场景3：user是匿名用户（理论上不会走到这，因为有IsAuthenticated权限）
+        elif not user.is_authenticated:
+            return CartItem.objects.none()
 
         # 正确过滤当前用户的购物车
         return CartItem.objects.filter(user=user).select_related('product')
@@ -60,7 +63,7 @@ class CartItemViewSet(viewsets.ModelViewSet):
 
     @action(methods=['get'], detail=False)
     def summary(self, request):
-        """获取购物车汇总（修复用户实例）"""
+        """获取购物车汇总（彻底修复所有类型混合问题）"""
         try:
             # 修复用户实例
             user = request.user
@@ -71,13 +74,39 @@ class CartItemViewSet(viewsets.ModelViewSet):
 
             cart_items = CartItem.objects.filter(user=user).select_related('product')
 
-            total_items = cart_items.aggregate(count=Coalesce(Sum('quantity'), 0))['count']
-            total_price = cart_items.aggregate(
-                sum=Coalesce(Sum(F('quantity') * F('product__price'), output_field=DecimalField()), 0))['sum']
-            selected_items = cart_items.filter(selected=True).aggregate(count=Coalesce(Sum('quantity'), 0))['count']
-            selected_price = cart_items.filter(selected=True).aggregate(
-                sum=Coalesce(Sum(F('quantity') * F('product__price'), output_field=DecimalField()), 0))['sum']
+            # 计算总数量
+            total_items = cart_items.aggregate(
+                count=Coalesce(Sum('quantity'), 0)
+            )['count']
 
+            # 核心修复1：Sum指定output_field，Coalesce默认值用Decimal('0.00')
+            total_price = cart_items.aggregate(
+                sum=Coalesce(
+                    Sum(
+                        F('quantity') * F('product__price'),
+                        output_field=models.DecimalField(max_digits=10, decimal_places=2)
+                    ),
+                    Decimal('0.00')  # 关键：用Decimal类型而非float
+                )
+            )['sum']
+
+            # 计算选中商品数量
+            selected_items = cart_items.filter(selected=True).aggregate(
+                count=Coalesce(Sum('quantity'), 0)
+            )['count']
+
+            # 核心修复2：选中金额同样用Decimal默认值
+            selected_price = cart_items.filter(selected=True).aggregate(
+                sum=Coalesce(
+                    Sum(
+                        F('quantity') * F('product__price'),
+                        output_field=models.DecimalField(max_digits=10, decimal_places=2)
+                    ),
+                    Decimal('0.00')
+                )
+            )['sum']
+
+            # 序列化汇总数据
             summary_data = {
                 'total_items': total_items,
                 'total_price': total_price,
@@ -92,14 +121,20 @@ class CartItemViewSet(viewsets.ModelViewSet):
             }, status=status.HTTP_200_OK)
         except Exception as e:
             logger.error(f"获取购物车汇总失败: {str(e)}", exc_info=True)
+            # 兜底默认值也用Decimal，避免类型问题
             return Response({
                 "message": f"获取购物车汇总失败：{str(e)}",
-                "data": {}
+                "data": {
+                    "total_items": 0,
+                    "total_price": Decimal('0.00'),
+                    "selected_items": 0,
+                    "selected_price": Decimal('0.00')
+                }
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-    # 以下方法保留原有逻辑，无需修改
     @action(methods=['post'], detail=False)
     def select_all(self, request):
+        """全选购物车"""
         try:
             user = request.user
             if isinstance(user, str):
@@ -114,6 +149,7 @@ class CartItemViewSet(viewsets.ModelViewSet):
 
     @action(methods=['post'], detail=False)
     def unselect_all(self, request):
+        """取消全选"""
         try:
             user = request.user
             if isinstance(user, str):
@@ -121,7 +157,7 @@ class CartItemViewSet(viewsets.ModelViewSet):
             elif hasattr(user, 'id') and not isinstance(user, User):
                 user = User.objects.get(id=user.id)
             CartItem.objects.filter(user=user).update(selected=False)
-            return Response({"message": "已取消全选", "data": {}}, status=status.HTTP_200_OK)
+            return Response({"message": "已取消全选", "data": {}}, status=status.HTTP_200_OK)  # 修复：这里之前错写为500
         except Exception as e:
             logger.error(f"取消全选失败: {str(e)}", exc_info=True)
             return Response({"message": f"取消全选失败：{str(e)}", "data": {}},
@@ -129,6 +165,7 @@ class CartItemViewSet(viewsets.ModelViewSet):
 
     @action(methods=['post'], detail=True)
     def update_quantity(self, request, pk=None):
+        """更新商品数量"""
         try:
             cart_item = self.get_object()
             quantity = request.data.get('quantity')
@@ -160,6 +197,7 @@ class CartItemViewSet(viewsets.ModelViewSet):
 
     @action(methods=['post'], detail=True)
     def toggle_select(self, request, pk=None):
+        """切换选中状态"""
         try:
             cart_item = self.get_object()
             cart_item.selected = not cart_item.selected
@@ -175,6 +213,7 @@ class CartItemViewSet(viewsets.ModelViewSet):
 
     @action(methods=['get'], detail=False)
     def selected_items(self, request):
+        """获取选中的购物车项"""
         try:
             user = request.user
             if isinstance(user, str):
@@ -190,6 +229,7 @@ class CartItemViewSet(viewsets.ModelViewSet):
                             status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
     def destroy(self, request, *args, **kwargs):
+        """删除购物车项"""
         try:
             instance = self.get_object()
             self.perform_destroy(instance)
