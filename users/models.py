@@ -10,6 +10,7 @@ class User(AbstractUser):
         max_length=200,
         null=True,
         blank=True,
+        default='',  # 新增默认值，避免空值报错
         verbose_name=_("头像")
     )
     created_at = models.DateTimeField(auto_now_add=True, verbose_name=_("创建时间"))
@@ -59,6 +60,7 @@ class Address(models.Model):
         max_length=6,
         null=True,
         blank=True,
+        default='',  # 新增默认值
         verbose_name=_("邮政编码")
     )
     is_default = models.BooleanField(default=False, verbose_name=_("是否默认"))

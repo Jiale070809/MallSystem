@@ -3,7 +3,6 @@ import { Form, Input, Button, Card, message, Row, Col } from 'antd';
 import { UserOutlined, LockOutlined } from '@ant-design/icons';
 import { useNavigate, Link } from 'react-router-dom';
 import { userApi } from '../api';
-// 核心修改：导入所有需要的 auth 方法
 import { setToken, setRefreshToken, setUserInfo } from '../utils/auth';
 
 const Login = () => {
@@ -32,7 +31,7 @@ const Login = () => {
 
       console.log('✅ 登录接口返回：', res);
 
-      // 核心修复1：完整校验并存储 Token（access + refresh）和用户信息
+      // 完整校验并存储 Token 和用户信息
       if (!res || !res.access || !res.refresh) {
         throw new Error('登录失败：未获取到完整的 Token 信息');
       }
@@ -48,7 +47,7 @@ const Login = () => {
 
       message.success('登录成功！即将跳转到首页');
 
-      // 核心修复2：强制跳转，增加兜底逻辑
+      // 强制跳转，增加兜底逻辑
       setTimeout(() => {
         console.log('🔄 执行跳转到首页');
         navigate('/', { replace: true });
@@ -80,7 +79,6 @@ const Login = () => {
             onFinish={onFinish}
             autoComplete="off"
             onSubmitCapture={(e) => e.preventDefault()}
-            // 核心修复3：禁用浏览器自动填充，避免干扰
             autoComplete="new-password"
           >
             <Form.Item

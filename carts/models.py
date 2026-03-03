@@ -2,6 +2,7 @@ from django.db import models
 from users.models import User
 from products.models import Product
 
+
 class CartItem(models.Model):
     """购物车项模型"""
     user = models.ForeignKey(
@@ -31,5 +32,10 @@ class CartItem(models.Model):
 
     @property
     def total_price(self):
-        """计算小计金额"""
+        """计算小计金额（兼容序列化器）"""
         return self.product.price * self.quantity
+
+    # 兼容前端可能的字段名（可选，避免前端改代码）
+    @property
+    def subtotal(self):
+        return self.total_price

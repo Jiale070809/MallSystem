@@ -14,68 +14,77 @@ const { Header, Content, Footer } = Layout;
 const LayoutPage = () => {
   const navigate = useNavigate();
   const location = useLocation();
-  // 1. 改回原来的变量名 userInfo
   const [userInfo, setUserInfo] = useState(null);
   const [loading, setLoading] = useState(false);
 
+  // 调用正确的方法名 + 完善日志
   useEffect(() => {
+    console.log('🔍 isLogin() 返回：', isLogin());
+    // 1. 优先读取本地用户信息
     const localUser = getUserInfo();
     if (localUser) {
-      // 2. 这里用 setUserInfo
       setUserInfo(localUser);
+      console.log('✅ 从本地读取用户信息：', localUser);
       return;
     }
 
+    // 2. 已登录但本地无信息，调用接口获取
     if (isLogin()) {
       setLoading(true);
-      userApi.profile()
+      console.log('🔍 开始调用 getProfile 接口');
+      // 优先用 getProfile（原有方法名）
+      userApi.getProfile()
         .then(res => {
-          // 3. 这里用 setUserInfo
+          console.log('✅ 接口返回用户信息：', res);
           setUserInfo(res);
-          setUserInfo(res);
+          setUserInfo(res); // 同步到本地存储
           setLoading(false);
         })
         .catch(error => {
-          console.error('获取用户信息失败：', error);
+          console.error('❌ 获取用户信息失败：', error);
           setLoading(false);
+          // 仅 Token 过期时清除
           if (error.response?.status === 401) {
             removeToken();
-            // 4. 这里用 setUserInfo
             setUserInfo(null);
+            navigate('/login');
           }
         });
     } else {
-      // 5. 这里用 setUserInfo
       setUserInfo(null);
+      console.log('🔴 未登录，清空用户信息');
     }
   }, [navigate, location.pathname]);
 
+  // 退出登录
   const handleLogout = () => {
     removeToken();
-    // 6. 这里用 setUserInfo
     setUserInfo(null);
     message.success('退出登录成功');
     navigate('/login', { replace: true });
   };
 
+  // 购物车点击逻辑（精准判断）
   const handleCartClick = () => {
-    // 7. 这里改回 userInfo
     const isReallyLogin = isLogin() && userInfo;
+    console.log('🛒 点击购物车，登录状态：', isReallyLogin);
 
     if (isReallyLogin) {
-      navigate('/cart');
+      navigate('/cart'); // 已登录直接跳转
     } else {
       message.warning('请先登录后再访问购物车');
-      navigate('/login', { state: { from: '/cart' } });
+      navigate('/login', { state: { from: '/cart' } }); // 未登录跳登录
     }
   };
 
+  // 用户菜单
   const userMenu = [
     { key: 'profile', label: <Link to="/profile">个人中心</Link>, icon: <UserOutlined /> },
     { key: 'orders', label: <Link to="/orders">我的订单</Link>, icon: <OrderedListOutlined /> },
     { key: 'logout', label: <span onClick={handleLogout}>退出登录</span>, icon: <LogoutOutlined /> }
   ];
 
+  // 导航菜单
   const navItems = [
     { key: 'home', label: <Link to="/">首页</Link>, icon: <HomeOutlined /> },
     { key: 'products', label: <Link to="/products">商品列表</Link>, icon: <ShoppingOutlined /> },
@@ -114,7 +123,7 @@ const LayoutPage = () => {
         <div>
           {loading ? (
             <Avatar icon={<UserOutlined />} style={{ color: 'white' }} />
-          ) : isLogin() && userInfo ? ( // 8. 这里改回 userInfo
+          ) : isLogin() && userInfo ? (
             <Dropdown menu={{ items: userMenu }} trigger={['click']} placement="bottomRight">
               <div style={{ display: 'flex', alignItems: 'center', cursor: 'pointer', color: 'white' }}>
                 <Avatar icon={<UserOutlined />} src={userInfo?.avatar} />

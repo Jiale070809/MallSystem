@@ -1,22 +1,21 @@
 import Cookies from 'js-cookie';
 
-// 核心修复：统一 Token 存储的 key（和后端 JWT 配置、前端请求拦截器保持一致）
-const TOKEN_KEY = 'accessToken';       // 原 access_token → 改为 accessToken，和前端调用逻辑匹配
+// 统一 Token 存储的 key
+const TOKEN_KEY = 'accessToken';
 const REFRESH_TOKEN_KEY = 'refreshToken';
 
-// 获取 access token（优先 Cookie，兼容 localStorage/sessionStorage）
+// 获取 access token
 export function getToken() {
   return Cookies.get(TOKEN_KEY) || localStorage.getItem(TOKEN_KEY) || sessionStorage.getItem(TOKEN_KEY);
 }
 
-// 设置 token（优化：默认记住7天，登录时无需传 remember）
+// 设置 token
 export function setToken(token, remember = true) {
-  // 清除旧的 token，避免冲突
-  removeToken();
+  removeToken(); // 清除旧的 token，避免冲突
 
   if (remember) {
     localStorage.setItem(TOKEN_KEY, token);
-    Cookies.set(TOKEN_KEY, token, { expires: 7, path: '/' }); // 增加 path: '/'，确保全站可读取
+    Cookies.set(TOKEN_KEY, token, { expires: 7, path: '/' });
   } else {
     sessionStorage.setItem(TOKEN_KEY, token);
     Cookies.set(TOKEN_KEY, token, { path: '/' });
@@ -28,10 +27,8 @@ export function getRefreshToken() {
   return Cookies.get(REFRESH_TOKEN_KEY) || localStorage.getItem(REFRESH_TOKEN_KEY) || sessionStorage.getItem(REFRESH_TOKEN_KEY);
 }
 
-// 设置 refresh token（和 access token 保持一致的存储策略）
+// 设置 refresh token
 export function setRefreshToken(token, remember = true) {
-  removeToken(); // 清除旧的 refresh token
-
   if (remember) {
     localStorage.setItem(REFRESH_TOKEN_KEY, token);
     Cookies.set(REFRESH_TOKEN_KEY, token, { expires: 7, path: '/' });
@@ -41,10 +38,10 @@ export function setRefreshToken(token, remember = true) {
   }
 }
 
-// 验证是否登录（核心：基于 getToken 结果，确保逻辑统一）
+// 验证是否登录
 export const isLogin = () => {
   const token = getToken();
-  return !!token && token !== 'undefined' && token !== 'null'; // 排除无效值
+  return !!token && token !== 'undefined' && token !== 'null';
 };
 
 // 移除所有 token
@@ -57,21 +54,21 @@ export function removeToken() {
   Cookies.remove(REFRESH_TOKEN_KEY, { path: '/' });
 }
 
-// 保存用户信息（优化：增加校验，避免存储无效数据）
+// 保存用户信息
 export function setUserInfo(userInfo) {
   if (userInfo && typeof userInfo === 'object') {
     localStorage.setItem('userInfo', JSON.stringify(userInfo));
   }
 }
 
-// 获取用户信息（优化：容错处理，避免 JSON 解析失败）
+// 获取用户信息
 export function getUserInfo() {
   try {
     const userInfo = localStorage.getItem('userInfo');
     return userInfo ? JSON.parse(userInfo) : null;
   } catch (e) {
     console.error('解析用户信息失败：', e);
-    removeUserInfo(); // 清除损坏的用户信息
+    removeUserInfo();
     return null;
   }
 }
@@ -81,7 +78,7 @@ export function removeUserInfo() {
   localStorage.removeItem('userInfo');
 }
 
-// 登出（整合所有清理逻辑）
+// 登出
 export function logout() {
   removeToken();
   removeUserInfo();

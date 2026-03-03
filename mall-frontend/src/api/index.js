@@ -6,8 +6,9 @@ export const userApi = {
   register: (data) => request.post('/users/register/', data),
   // 登录（获取 Token）
   login: (data) => request.post('/token/', data),
-  // 获取个人信息
+  // 获取个人信息（保留原有 getProfile，新增 profile 别名，兼容 Layout 调用）
   getProfile: () => request.get('/users/profile/'),
+  profile: () => request.get('/users/profile/'), // 新增这行！
   // 更新个人信息
   updateProfile: (data) => request.put('/users/update_profile/', data),
   // 获取地址列表
