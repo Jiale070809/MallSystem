@@ -1,5 +1,5 @@
 import { createBrowserRouter, Navigate } from 'react-router-dom';
-import Layout from '../pages/Layout';
+import LayoutPage from '../pages/Layout';
 import Home from '../pages/Home';
 import Login from '../pages/Login';
 import Register from '../pages/Register';
@@ -12,17 +12,27 @@ import OrderList from '../pages/OrderList';
 import OrderDetail from '../pages/OrderDetail';
 import { isLogin } from '../utils/auth';
 
-// 路由鉴权：需要登录的页面
 const PrivateRoute = ({ children }) => {
-  return isLogin() ? children : <Navigate to="/login" />;
+  return isLogin() ? children : <Navigate to="/login" replace />;
 };
 
 const router = createBrowserRouter([
+  // 1. 独立页面：登录、注册（不包含顶部导航栏）
+  {
+    path: '/login',
+    element: <Login />
+  },
+  {
+    path: '/register',
+    element: <Register />
+  },
+
+  // 2. 带导航栏的页面（LayoutPage 包裹）
   {
     path: '/',
-    element: <Layout />,
+    element: <LayoutPage />,
     children: [
-      { path: '', element: <Home /> },
+      { index: true, element: <Home /> },
       { path: 'products', element: <ProductList /> },
       { path: 'product/:id', element: <ProductDetail /> },
       { path: 'cart', element: <PrivateRoute><Cart /></PrivateRoute> },
@@ -32,9 +42,9 @@ const router = createBrowserRouter([
       { path: 'profile', element: <PrivateRoute><Profile /></PrivateRoute> }
     ]
   },
-  { path: 'login', element: <Login /> },
-  { path: 'register', element: <Register /> },
-  { path: '*', element: <Navigate to="/" /> }
+
+  // 3. 404 重定向
+  { path: '*', element: <Navigate to="/" replace /> }
 ]);
 
 export default router;

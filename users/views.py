@@ -14,12 +14,13 @@ class UserViewSet(viewsets.GenericViewSet):
     serializer_class = UserSerializer
 
     def get_permissions(self):
-        """根据不同动作设置权限"""
+        """根据不同动作设置权限（核心修复：明确权限逻辑）"""
+        # 注册/登录：允许所有人访问
         if self.action in ['register', 'login']:
             return [permissions.AllowAny()]
+        # 其他所有动作（profile/update_profile）：仅登录用户可访问
         return [permissions.IsAuthenticated()]
 
-    # 以下原有 action 代码保持不变
     @action(methods=['post'], detail=False)
     def register(self, request):
         """用户注册接口"""
@@ -44,18 +45,25 @@ class UserViewSet(viewsets.GenericViewSet):
                 'refresh': str(refresh),
                 'access': str(refresh.access_token),
                 'user': UserSerializer(user).data
-            })
-        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+            }, status=status.HTTP_200_OK)  # 补充明确的200状态码
+        return Response(serializer.errors, status=status.HTTP_401_UNAUTHORIZED)  # 401更符合登录失败语义
 
-    @action(methods=['get'], detail=False)
+    @action(methods=['get'], detail=False, permission_classes=[permissions.IsAuthenticated])
     def profile(self, request):
-        """获取当前用户信息"""
-        serializer = self.get_serializer(request.user)
-        return Response(serializer.data)
+        """获取当前用户信息（核心修复：显式指定权限，避免全局配置干扰）"""
+        try:
+            serializer = self.get_serializer(request.user)
+            return Response(serializer.data, status=status.HTTP_200_OK)
+        except Exception as e:
+            # 增加异常捕获，避免接口崩溃
+            return Response(
+                {"message": f"获取用户信息失败：{str(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
 
-    @action(methods=['put'], detail=False)
+    @action(methods=['put'], detail=False, permission_classes=[permissions.IsAuthenticated])
     def update_profile(self, request):
-        """更新用户信息"""
+        """更新用户信息（显式指定权限）"""
         serializer = self.get_serializer(request.user, data=request.data, partial=True)
         if serializer.is_valid():
             serializer.save()
@@ -79,13 +87,19 @@ class AddressViewSet(viewsets.ModelViewSet):
     @action(methods=['post'], detail=True)
     def set_default(self, request, pk=None):
         """设置默认地址（自动取消其他地址的默认状态）"""
-        address = self.get_object()
-        # 先将该用户的所有地址设为非默认
-        Address.objects.filter(user=request.user, is_default=True).update(is_default=False)
-        # 再将当前地址设为默认
-        address.is_default = True
-        address.save()
-        return Response({"message": "默认地址设置成功"})
+        try:
+            address = self.get_object()
+            # 先将该用户的所有地址设为非默认
+            Address.objects.filter(user=request.user, is_default=True).update(is_default=False)
+            # 再将当前地址设为默认
+            address.is_default = True
+            address.save()
+            return Response({"message": "默认地址设置成功"}, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"message": f"设置默认地址失败：{str(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
 
     @action(methods=['get'], detail=False)
     def default_address(self, request):
@@ -98,4 +112,9 @@ class AddressViewSet(viewsets.ModelViewSet):
             return Response(
                 {"message": "暂无默认地址"},
                 status=status.HTTP_404_NOT_FOUND
+            )
+        except Exception as e:
+            return Response(
+                {"message": f"获取默认地址失败：{str(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
