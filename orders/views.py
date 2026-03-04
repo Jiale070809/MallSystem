@@ -2,6 +2,7 @@ from rest_framework import viewsets, status, permissions
 from rest_framework.response import Response
 from rest_framework.decorators import action
 from django.utils import timezone
+from users.models import User  # 新增：导入自定义User模型
 
 from . import models
 from .models import Order, OrderItem
@@ -11,31 +12,47 @@ from products.models import Product
 
 
 class OrderViewSet(viewsets.ModelViewSet):
-    """订单视图集"""
+    """订单视图集（修复用户实例问题）"""
     queryset = Order.objects.all()
     serializer_class = OrderSerializer
     permission_classes = [permissions.IsAuthenticated]
 
     def get_queryset(self):
-        """只返回当前用户的订单"""
-        queryset = Order.objects.filter(user=self.request.user)
-        # 支持按状态筛选
-        status = self.request.query_params.get('status')
-        if status:
-            queryset = queryset.filter(status=status)
+        """只返回当前用户的订单（修复用户实例）"""
+        # 核心修复：和购物车一致的用户实例转换逻辑
+        user = self.request.user
+        if isinstance(user, str):
+            user = User.objects.get(username=user)
+        elif hasattr(user, 'id') and not isinstance(user, User):
+            user = User.objects.get(id=user.id)
+        elif not user.is_authenticated:
+            return Order.objects.none()
+
+        queryset = Order.objects.filter(user=user)
+        # 支持按状态筛选（保留原有逻辑）
+        status_param = self.request.query_params.get('status')
+        if status_param:
+            queryset = queryset.filter(status=status_param)
         return queryset
 
     def create(self, request, *args, **kwargs):
-        """创建订单（从购物车选中项生成）"""
-        # 1. 验证购物车选中项
-        cart_items = CartItem.objects.filter(user=request.user, selected=True)
+        """创建订单（从购物车选中项生成）（修复用户实例）"""
+        # 核心修复：先转换用户实例
+        user = request.user
+        if isinstance(user, str):
+            user = User.objects.get(username=user)
+        elif hasattr(user, 'id') and not isinstance(user, User):
+            user = User.objects.get(id=user.id)
+
+        # 1. 验证购物车选中项（使用修复后的user）
+        cart_items = CartItem.objects.filter(user=user, selected=True)
         if not cart_items:
             return Response(
                 {"message": "请选择要结算的商品"},
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        # 2. 验证收货地址
+        # 2. 验证收货地址（保留原有逻辑）
         address_id = request.data.get('address')
         if not address_id:
             return Response(
@@ -43,7 +60,7 @@ class OrderViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        # 3. 检查库存并计算总金额
+        # 3. 检查库存并计算总金额（保留原有逻辑）
         total_amount = 0
         for item in cart_items:
             if item.quantity > item.product.stock:
@@ -53,16 +70,16 @@ class OrderViewSet(viewsets.ModelViewSet):
                 )
             total_amount += item.quantity * item.product.price
 
-        # 4. 创建订单
+        # 4. 创建订单（使用修复后的user）
         order = Order.objects.create(
-            user=request.user,
+            user=user,  # 替换为修复后的user
             address_id=address_id,
             total_amount=total_amount,
             status='pending_payment',
             remark=request.data.get('remark', '')
         )
 
-        # 5. 创建订单项并扣减库存
+        # 5. 创建订单项并扣减库存（保留原有逻辑）
         for item in cart_items:
             OrderItem.objects.create(
                 order=order,
@@ -79,7 +96,7 @@ class OrderViewSet(viewsets.ModelViewSet):
             product.sales += item.quantity
             product.save()
 
-        # 6. 清空选中的购物车项
+        # 6. 清空选中的购物车项（保留原有逻辑）
         cart_items.delete()
 
         return Response(
@@ -104,8 +121,15 @@ class OrderViewSet(viewsets.ModelViewSet):
 
     @action(methods=['post'], detail=True)
     def deliver(self, request, pk=None):
-        """订单发货（仅管理员可操作）"""
-        if not request.user.is_staff:
+        """订单发货（仅管理员可操作）（修复用户权限验证）"""
+        # 修复：管理员验证前先转换用户实例
+        user = request.user
+        if isinstance(user, str):
+            user = User.objects.get(username=user)
+        elif hasattr(user, 'id') and not isinstance(user, User):
+            user = User.objects.get(id=user.id)
+
+        if not user.is_staff:  # 使用修复后的user验证权限
             return Response(
                 {"message": "仅管理员可操作"},
                 status=status.HTTP_403_FORBIDDEN
@@ -162,8 +186,15 @@ class OrderViewSet(viewsets.ModelViewSet):
 
     @action(methods=['get'], detail=False)
     def stats(self, request):
-        """订单统计（仅管理员可操作）"""
-        if not request.user.is_staff:
+        """订单统计（仅管理员可操作）（修复用户权限验证）"""
+        # 修复：管理员验证前先转换用户实例
+        user = request.user
+        if isinstance(user, str):
+            user = User.objects.get(username=user)
+        elif hasattr(user, 'id') and not isinstance(user, User):
+            user = User.objects.get(id=user.id)
+
+        if not user.is_staff:  # 使用修复后的user验证权限
             return Response(
                 {"message": "仅管理员可查看统计"},
                 status=status.HTTP_403_FORBIDDEN
@@ -188,11 +219,20 @@ class OrderViewSet(viewsets.ModelViewSet):
 
 # 订单项视图集（只读）
 class OrderItemViewSet(viewsets.ReadOnlyModelViewSet):
-    """订单项视图集（仅支持只读）"""
+    """订单项视图集（仅支持只读）（修复用户实例）"""
     queryset = OrderItem.objects.all()
     serializer_class = OrderItemSerializer
     permission_classes = [permissions.IsAuthenticated]
 
     def get_queryset(self):
-        """只返回当前用户的订单项"""
-        return OrderItem.objects.filter(order__user=self.request.user)
+        """只返回当前用户的订单项（修复用户实例）"""
+        # 核心修复：和购物车一致的用户实例转换逻辑
+        user = self.request.user
+        if isinstance(user, str):
+            user = User.objects.get(username=user)
+        elif hasattr(user, 'id') and not isinstance(user, User):
+            user = User.objects.get(id=user.id)
+        elif not user.is_authenticated:
+            return OrderItem.objects.none()
+
+        return OrderItem.objects.filter(order__user=user)  # 使用修复后的user
