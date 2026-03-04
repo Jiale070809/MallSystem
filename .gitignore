@@ -1,0 +1,94 @@
+# ==================== Python 通用忽略 ====================
+# 编译后的字节码文件（缓存）
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# ==================== Django 项目专属忽略 ====================
+# 本地数据库文件（不要上传，每个人本地有自己的数据库）
+db.sqlite3
+db.sqlite3-journal
+
+# 静态文件收集目录（本地生成，无需上传）
+staticfiles/
+static/
+
+# 媒体文件（用户上传的图片等，本地测试用，无需上传）
+media/
+
+# Django 调试工具
+django_debug.log
+
+# ==================== 虚拟环境（核心忽略） ====================
+# 你的项目用的 .venv 目录（体积大，且每个人环境不同）
+.venv/
+venv/
+ENV/
+
+# ==================== IDE/编辑器配置 ====================
+# PyCharm
+.idea/
+*.iml
+*.iws
+*.ipr
+
+# VSCode
+.vscode/
+*.code-workspace
+.settings/
+.project
+.classpath
+.factorypath
+
+# Vim
+*.swp
+*.swo
+
+# ==================== 前端相关（如果有） ====================
+# Node.js 依赖（体积超大，npm install 可重新生成）
+node_modules/
+package-lock.json
+yarn.lock
+
+# 前端打包文件
+dist/
+build/
+
+# ==================== 系统/临时文件 ====================
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Windows
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# 日志文件
+*.log
+logs/
+
+# 压缩包
+*.zip
+*.tar.gz
+*.rar
