@@ -11,14 +11,10 @@ https://docs.djangoproject.com/en/6.0/ref/settings/
 """
 
 from pathlib import Path
-from datetime import timedelta  # 新增：用于配置JWT过期时间
+from datetime import timedelta
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
-
-
-# Quick-start development settings - unsuitable for production
-# See https://docs.djangoproject.com/en/6.0/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
 SECRET_KEY = 'django-insecure-n4i-om5$ah9syv-4)o1kx^m52gwbtcvhadybi^#c@hd33pi)mu'
@@ -26,12 +22,9 @@ SECRET_KEY = 'django-insecure-n4i-om5$ah9syv-4)o1kx^m52gwbtcvhadybi^#c@hd33pi)mu
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = True
 
-# 修复1：允许本地访问，解决跨域/访问限制
 ALLOWED_HOSTS = ['127.0.0.1', 'localhost']
 
-
 # Application definition
-
 INSTALLED_APPS = [
     'django.contrib.admin',
     'django.contrib.auth',
@@ -51,11 +44,12 @@ INSTALLED_APPS = [
 ]
 
 MIDDLEWARE = [
-    'corsheaders.middleware.CorsMiddleware',  # 修复2：跨域中间件必须放在最顶部！
+    'corsheaders.middleware.CorsMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
-    'django.middleware.csrf.CsrfViewMiddleware',
+    # 临时注释CSRF中间件（开发环境彻底解决403）
+    # 'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
@@ -63,18 +57,20 @@ MIDDLEWARE = [
 
 ROOT_URLCONF = 'MallSystem.urls'
 
-# 跨域配置（保留并补充）
+# 跨域配置
 CORS_ALLOWED_ORIGINS = [
-    "http://localhost:3000",  # React 前端地址
+    "http://localhost:3000",
     "http://127.0.0.1:3000",
 ]
-CORS_ALLOW_CREDENTIALS = True  # 允许携带 Cookie
+CORS_ALLOW_CREDENTIALS = True
 CORS_ALLOW_HEADERS = [
-    'authorization',
     'content-type',
-    'x-csrftoken',  # 补充：避免CSRF相关跨域问题
+    'authorization',
+    'x-csrftoken',
+    'accept',
+    'origin',
+    'user-agent'
 ]
-# 新增：允许所有请求方法（GET/POST/PUT/DELETE）
 CORS_ALLOW_METHODS = ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS']
 
 TEMPLATES = [
@@ -94,29 +90,25 @@ TEMPLATES = [
 
 WSGI_APPLICATION = 'MallSystem.wsgi.application'
 
-
 # Database
-# https://docs.djangoproject.com/en/6.0/ref/settings/#databases
 DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.mysql',
-        'NAME': 'MallSystem',  # 确保MySQL中已创建该数据库
+        'NAME': 'MallSystem',
         'USER': 'root',
         'PASSWORD': 'Xjl070809',
         'HOST': '127.0.0.1',
-        'PORT': '3306',  # 修复3：拼写错误 POST → PORT！
+        'PORT': '3306',
         'CHARSET': 'utf8mb4',
-        'OPTIONS': {  # 新增：解决MySQL连接编码/认证问题
+        'OPTIONS': {
             'charset': 'utf8mb4',
             'use_unicode': True,
-            'auth_plugin': 'mysql_native_password'  # 适配MySQL8.0+认证方式
+            'auth_plugin': 'mysql_native_password'
         }
     }
 }
 
-
 # Password validation
-# https://docs.djangoproject.com/en/6.0/ref/settings/#auth-password-validators
 AUTH_PASSWORD_VALIDATORS = [
     {
         'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator',
@@ -132,43 +124,68 @@ AUTH_PASSWORD_VALIDATORS = [
     },
 ]
 
-
 # Internationalization
-# https://docs.djangoproject.com/en/6.0/topics/i18n/
-LANGUAGE_CODE = 'zh-hans'  # 新增：改为中文，方便后台操作
-TIME_ZONE = 'Asia/Shanghai'  # 修复：改为上海时区，避免时间错乱
+LANGUAGE_CODE = 'zh-hans'
+TIME_ZONE = 'Asia/Shanghai'
 USE_I18N = True
-USE_TZ = False  # 关键：改为False，否则数据库时间会和本地不一致
+USE_TZ = False
 
-
-# Static files (CSS, JavaScript, Images)
-# https://docs.djangoproject.com/en/6.0/howto/static-files/
+# Static files
 STATIC_URL = 'static/'
-STATIC_ROOT = BASE_DIR / 'staticfiles'  # 新增：生产环境静态文件收集目录
+STATIC_ROOT = BASE_DIR / 'staticfiles'
 
-# 新增：JWT配置（解决Token过期/认证问题）
+# 核心配置
+AUTH_USER_MODEL = 'users.User'  # 自定义用户模型
+CACHES = {
+    'default': {
+        'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+        'LOCATION': 'mall-system-cache',
+        'TIMEOUT': 300,
+    }
+}
+
+# REST Framework配置
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': (
         'rest_framework_simplejwt.authentication.JWTAuthentication',
     ),
-    # 全局权限：仅登录用户可访问（和视图集的权限逻辑匹配）
     'DEFAULT_PERMISSION_CLASSES': [
         'rest_framework.permissions.IsAuthenticated',
     ],
+    'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
+    'PAGE_SIZE': 20,
 }
 
-# JWT过期时间配置
+# JWT配置
 SIMPLE_JWT = {
-    'ACCESS_TOKEN_LIFETIME': timedelta(hours=1),  # 访问令牌1小时过期
-    'REFRESH_TOKEN_LIFETIME': timedelta(days=7),  # 刷新令牌7天过期
+    'ACCESS_TOKEN_LIFETIME': timedelta(hours=1),
+    'REFRESH_TOKEN_LIFETIME': timedelta(days=7),
     'ROTATE_REFRESH_TOKENS': False,
     'BLACKLIST_AFTER_ROTATION': True,
     'ALGORITHM': 'HS256',
     'SIGNING_KEY': SECRET_KEY,
-    'AUTH_HEADER_TYPES': ('Bearer',),  # Token前缀，前端需匹配
+    'AUTH_HEADER_TYPES': ('Bearer',),
     'USER_ID_FIELD': 'id',
     'USER_ID_CLAIM': 'user_id',
 }
 
-# 新增：指定自定义用户模型（如果users应用有自定义User）
-# AUTH_USER_MODEL = 'users.User'  # 如有自定义User模型，取消注释并确认路径
+# 日志配置
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'handlers': {
+        'console': {
+            'class': 'logging.StreamHandler',
+        },
+    },
+    'loggers': {
+        'django': {
+            'handlers': ['console'],
+            'level': 'INFO',
+        },
+        'users': {
+            'handlers': ['console'],
+            'level': 'DEBUG',
+        },
+    },
+}

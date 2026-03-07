@@ -1,115 +1,219 @@
-import React, { useState } from 'react';
-import { Form, Input, Button, Card, message, Row, Col } from 'antd';
-import { UserOutlined, LockOutlined } from '@ant-design/icons';
+import React, { useState, useEffect } from 'react';
+import { Form, Input, Button, Card, Tabs, message, Row, Col } from 'antd';
+import { UserOutlined, LockOutlined, MobileOutlined, CodeOutlined } from '@ant-design/icons';
 import { useNavigate, Link } from 'react-router-dom';
-import { userApi } from '../api';
-import { setToken, setRefreshToken, setUserInfo } from '../utils/auth';
+import { userApi } from '../api/index';
+import { setToken, setRefreshToken, setUserInfo, logout } from '../utils/auth';
 
 const Login = () => {
   const navigate = useNavigate();
   const [loading, setLoading] = useState(false);
+  const [countdown, setCountdown] = useState(0);
+  const [sendBtnText, setSendBtnText] = useState('获取验证码');
+  const [sendBtnDisabled, setSendBtnDisabled] = useState(false);
+  const [activeTab, setActiveTab] = useState('sms'); // 默认短信登录
 
-  const onFinish = async (values, event) => {
-    if (event) {
-      event.preventDefault();
-      event.stopPropagation();
+  const [passwordForm] = Form.useForm();
+  const [smsForm] = Form.useForm();
+
+  // 清空登录态
+  useEffect(() => {
+    logout();
+  }, []);
+
+  // 发送验证码
+  const handleSendSmsCode = async () => {
+    try {
+      const phone = smsForm.getFieldValue('phone');
+      if (!phone) {
+        message.warning('请输入手机号');
+        return;
+      }
+      const phoneReg = /^1[3-9]\d{9}$/;
+      if (!phoneReg.test(phone)) {
+        message.error('请输入有效的11位手机号');
+        return;
+      }
+      await userApi.sendSmsCode({ phone });
+      message.success('验证码已发送（请查看后端终端！）');
+      setCountdown(60);
+      setSendBtnDisabled(true);
+    } catch (error) {
+      console.error('发送验证码失败：', error);
+      message.error(error.response?.data?.message || '验证码发送失败，请稍后重试');
     }
+  };
 
+  // 密码登录
+  const handlePasswordLogin = async (values) => {
     try {
       setLoading(true);
-      console.log('🚀 开始登录，参数：', values);
-
-      const res = await Promise.race([
-        userApi.login({
-          username: values.username,
-          password: values.password
-        }),
-        new Promise((_, reject) =>
-          setTimeout(() => reject(new Error('登录请求超时，请检查后端服务')), 5000)
-        )
-      ]);
-
-      console.log('✅ 登录接口返回：', res);
-
-      // 完整校验并存储 Token 和用户信息
-      if (!res || !res.access || !res.refresh) {
-        throw new Error('登录失败：未获取到完整的 Token 信息');
-      }
-
-      // 存储 Access Token（默认记住7天）
+      const res = await userApi.login({
+        username: values.username,
+        password: values.password
+      });
       setToken(res.access, true);
-      // 存储 Refresh Token
       setRefreshToken(res.refresh, true);
-      // 存储用户信息（避免重复请求 profile 接口）
-      if (res.user) {
-        setUserInfo(res.user);
-      }
-
-      message.success('登录成功！即将跳转到首页');
-
-      // 强制跳转，增加兜底逻辑
+      setUserInfo(res.user);
+      message.success('登录成功！正在跳转到首页...');
       setTimeout(() => {
-        console.log('🔄 执行跳转到首页');
         navigate('/', { replace: true });
-        // 兜底：如果 react-router 跳转失败，用原生跳转
-        setTimeout(() => {
-          if (window.location.pathname !== '/') {
-            window.location.href = '/';
-          }
-        }, 300);
-      }, 500);
-
+      }, 1500);
     } catch (error) {
-      console.error('❌ 登录失败：', error);
-      const errorMsg = error.response?.data?.detail
-        || error.message
-        || '登录失败，请检查账号密码或后端服务';
-      message.error(errorMsg);
+      console.error('密码登录失败：', error);
+      message.error(error.response?.data?.message || '用户名/手机号或密码错误');
     } finally {
       setLoading(false);
     }
   };
 
+  // 短信登录
+  const handleSmsLogin = async (values) => {
+    try {
+      setLoading(true);
+      const res = await userApi.loginBySms({
+        phone: values.phone,
+        code: values.code
+      });
+      setToken(res.access, true);
+      setRefreshToken(res.refresh, true);
+      setUserInfo(res.user);
+      message.success('登录成功！正在跳转到首页...');
+      setTimeout(() => {
+        navigate('/', { replace: true });
+      }, 1500);
+    } catch (error) {
+      console.error('短信登录失败：', error);
+      const errors = error.response?.data?.errors || {};
+      if (errors.phone) {
+        message.error(`手机号错误：${errors.phone[0]}`);
+      } else if (errors.code) {
+        message.error(`验证码错误：${errors.code[0]}`);
+      } else {
+        message.error(error.response?.data?.message || '手机号或验证码错误');
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // 验证码倒计时
+  useEffect(() => {
+    let timer = null;
+    if (countdown > 0) {
+      timer = setInterval(() => {
+        setCountdown(prev => {
+          if (prev === 1) {
+            clearInterval(timer);
+            setSendBtnText('获取验证码');
+            setSendBtnDisabled(false);
+            return 0;
+          }
+          setSendBtnText(`${prev - 1}秒后重新获取`);
+          return prev - 1;
+        });
+      }, 1000);
+    }
+    return () => clearInterval(timer);
+  }, [countdown]);
+
   return (
     <Row justify="center" align="middle" style={{ minHeight: '100vh', background: '#f0f2f5' }}>
-      <Col xs={20} sm={16} md={12} lg={8} xl={6}>
+      <Col xs={22} sm={18} md={12} lg={10} xl={8}>
         <Card title="用户登录" variant="bordered">
-          <Form
-            name="login"
-            onFinish={onFinish}
-            autoComplete="off"
-            onSubmitCapture={(e) => e.preventDefault()}
-            autoComplete="new-password"
-          >
-            <Form.Item
-              name="username"
-              rules={[{ required: true, message: '请输入用户名或手机号' }]}
-            >
-              <Input
-                prefix={<UserOutlined />}
-                placeholder="用户名/手机号"
-                autoComplete="username"
-              />
-            </Form.Item>
-            <Form.Item
-              name="password"
-              rules={[{ required: true, message: '请输入密码' }]}
-            >
-              <Input.Password
-                prefix={<LockOutlined />}
-                placeholder="密码"
-                autoComplete="current-password"
-              />
-            </Form.Item>
-            <Form.Item>
-              <Button type="primary" htmlType="submit" loading={loading} block>
-                登录
-              </Button>
-              <div style={{ textAlign: 'center', marginTop: 16 }}>
-                还没有账号？<Link to="/register">立即注册</Link>
-              </div>
-            </Form.Item>
-          </Form>
+          <Tabs activeKey={activeTab} onChange={setActiveTab} centered>
+            {/* 短信登录 */}
+            <Tabs.TabPane tab="短信登录" key="sms">
+              <Form
+                form={smsForm}
+                name="sms_login"
+                onFinish={handleSmsLogin}
+                size="large"
+                autoComplete="off"
+              >
+                <Form.Item
+                  name="phone"
+                  rules={[
+                    { required: true, message: '请输入手机号' },
+                    { pattern: /^1[3-9]\d{9}$/, message: '请输入有效的11位手机号' }
+                  ]}
+                >
+                  <Input
+                    prefix={<MobileOutlined />}
+                    placeholder="请输入你的手机号码"
+                    maxLength={11}
+                  />
+                </Form.Item>
+                <Form.Item
+                  name="code"
+                  rules={[
+                    { required: true, message: '请输入4位验证码' },
+                    { pattern: /^\d{4}$/, message: '请输入有效的4位数字验证码' }
+                  ]}
+                >
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <Input
+                      prefix={<CodeOutlined />}
+                      placeholder="请输入验证码"
+                      maxLength={4}
+                      style={{ flex: 1 }}
+                    />
+                    <Button
+                      type="default"
+                      onClick={handleSendSmsCode}
+                      disabled={sendBtnDisabled}
+                      style={{ whiteSpace: 'nowrap' }}
+                    >
+                      {sendBtnText}
+                    </Button>
+                  </div>
+                </Form.Item>
+                <Form.Item>
+                  <Button type="primary" htmlType="submit" loading={loading} block size="large">
+                    短信登录
+                  </Button>
+                </Form.Item>
+              </Form>
+            </Tabs.TabPane>
+
+            {/* 密码登录 */}
+            <Tabs.TabPane tab="密码登录" key="password">
+              <Form
+                form={passwordForm}
+                name="password_login"
+                onFinish={handlePasswordLogin}
+                size="large"
+                autoComplete="off"
+              >
+                <Form.Item
+                  name="username"
+                  rules={[{ required: true, message: '请输入用户名/手机号' }]}
+                >
+                  <Input
+                    prefix={<UserOutlined />}
+                    placeholder="用户名/手机号"
+                  />
+                </Form.Item>
+                <Form.Item
+                  name="password"
+                  rules={[{ required: true, message: '请输入密码' }]}
+                >
+                  <Input.Password
+                    prefix={<LockOutlined />}
+                    placeholder="密码"
+                  />
+                </Form.Item>
+                <Form.Item>
+                  <Button type="primary" htmlType="submit" loading={loading} block size="large">
+                    密码登录
+                  </Button>
+                </Form.Item>
+              </Form>
+            </Tabs.TabPane>
+          </Tabs>
+          <div style={{ textAlign: 'center', marginTop: 16 }}>
+            还没有账号？<Link to="/register">立即注册</Link>
+          </div>
         </Card>
       </Col>
     </Row>
